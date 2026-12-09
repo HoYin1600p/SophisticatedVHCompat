@@ -47,6 +47,10 @@ dependencies {
 
 test {
     useJUnitPlatform()
+    workingDir = layout.buildDirectory.dir('test-run').get().asFile
+    doFirst {
+        workingDir.mkdirs()
+    }
     systemProperty 'svhc.refmap', layout.buildDirectory.file('tmp/compileJava/compileJava-refmap.json').get().asFile.absolutePath
 }
 

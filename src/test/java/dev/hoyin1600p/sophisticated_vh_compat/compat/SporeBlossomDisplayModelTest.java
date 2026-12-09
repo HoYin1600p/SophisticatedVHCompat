@@ -100,6 +100,9 @@ class SporeBlossomDisplayModelTest {
         assertEquals(0, fixed.rotation.x());
         assertSame(original.getTransforms().gui, blossom.getTransforms().gui);
         assertSame(blossom, SporeBlossomDisplayModel.wrap(new ItemStack(Items.SPORE_BLOSSOM), blossom));
+        assertSame(blossom, SporeBlossomDisplayModel.wrap(new ItemStack(Items.SPORE_BLOSSOM), original));
+        SporeBlossomDisplayModel.clearCache();
+        assertNotSame(blossom, SporeBlossomDisplayModel.wrap(new ItemStack(Items.SPORE_BLOSSOM), original));
     }
 
     private BakedModel originalModel() {

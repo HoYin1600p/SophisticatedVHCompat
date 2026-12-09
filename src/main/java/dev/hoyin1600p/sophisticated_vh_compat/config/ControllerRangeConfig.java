@@ -21,8 +21,8 @@ public final class ControllerRangeConfig {
     private static final String RANGE_KEY = "controllerRange";
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final ConfigValues INITIAL_VALUES = load();
-    private static boolean enabled = INITIAL_VALUES.enabled();
-    private static int controllerRange = INITIAL_VALUES.range();
+    private static volatile boolean enabled = INITIAL_VALUES.enabled();
+    private static volatile int controllerRange = INITIAL_VALUES.range();
 
     private ControllerRangeConfig() {
     }

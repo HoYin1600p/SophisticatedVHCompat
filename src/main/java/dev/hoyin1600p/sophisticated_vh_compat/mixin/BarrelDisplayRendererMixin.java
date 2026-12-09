@@ -2,6 +2,8 @@ package dev.hoyin1600p.sophisticated_vh_compat.mixin;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.llamalad7.mixinextras.injector.ModifyReturnValue;
+import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import dev.hoyin1600p.sophisticated_vh_compat.compat.SporeBlossomDisplayModel;
 import dev.hoyin1600p.sophisticated_vh_compat.compat.CompressiumDisplayModel;
 import dev.hoyin1600p.sophisticated_vh_compat.compat.BarrelDisplayAdjustments;
@@ -16,7 +18,6 @@ import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyVariable;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(targets = "net.p3pp3rf1y.sophisticatedstorage.client.render.DisplayItemRenderer", remap = false)
@@ -25,21 +26,28 @@ public abstract class BarrelDisplayRendererMixin {
     private boolean svhc$barrelDisplay;
 
     // Both entry points establish context before calling the shared private item renderer.
-    @Inject(method = "renderDisplayItems", at = @At("HEAD"), require = 1)
-    private void svhc$beginMultipleItems(StorageBlockEntity storage, PoseStack pose,
-            MultiBufferSource buffers, int light, int overlay, boolean onlyCustom, CallbackInfo ci) {
+    @WrapMethod(method = "renderDisplayItems", require = 1)
+    private void svhc$wrapMultipleItems(StorageBlockEntity storage, PoseStack pose,
+            MultiBufferSource buffers, int light, int overlay, boolean onlyCustom, Operation<Void> original) {
+        boolean previous = svhc$barrelDisplay;
         svhc$barrelDisplay = storage instanceof BarrelBlockEntity;
+        try {
+            original.call(storage, pose, buffers, light, overlay, onlyCustom);
+        } finally {
+            svhc$barrelDisplay = previous;
+        }
     }
 
-    @Inject(method = "renderDisplayItem", at = @At("HEAD"), require = 1)
-    private void svhc$beginSingleItem(StorageBlockEntity storage, PoseStack pose,
-            MultiBufferSource buffers, int light, int overlay, CallbackInfo ci) {
+    @WrapMethod(method = "renderDisplayItem", require = 1)
+    private void svhc$wrapSingleItem(StorageBlockEntity storage, PoseStack pose,
+            MultiBufferSource buffers, int light, int overlay, Operation<Void> original) {
+        boolean previous = svhc$barrelDisplay;
         svhc$barrelDisplay = storage instanceof BarrelBlockEntity;
-    }
-
-    @Inject(method = {"renderDisplayItems", "renderDisplayItem"}, at = @At("RETURN"), require = 1)
-    private void svhc$endItems(CallbackInfo ci) {
-        svhc$barrelDisplay = false;
+        try {
+            original.call(storage, pose, buffers, light, overlay);
+        } finally {
+            svhc$barrelDisplay = previous;
+        }
     }
 
     @ModifyVariable(

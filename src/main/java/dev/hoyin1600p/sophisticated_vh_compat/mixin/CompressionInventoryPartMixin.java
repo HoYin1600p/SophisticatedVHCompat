@@ -88,12 +88,16 @@ public abstract class CompressionInventoryPartMixin implements CompressionConten
 		if (!slotDefinitions.containsKey(slot) || !slotDefinitions.get(slot).sophisticatedVhCompat$isAccessible()) {
 			return ItemStack.EMPTY;
 		}
-		int toExtract = Math.min(calculatedStacks.get(slot).getCount(), amount);
+		ItemStack calculatedStack = calculatedStacks.get(slot);
+		if (calculatedStack == null || calculatedStack.isEmpty()) {
+			return ItemStack.EMPTY;
+		}
+		int toExtract = Math.min(calculatedStack.getCount(), amount);
 
 		if (toExtract > 0) {
 			CompressionSlotDefinitionAccessor slotDefinition = slotDefinitions.get(slot);
 			ItemStack slotStack = parent.getSlotStack(slot);
-			toExtract = Math.min(toExtract, getLimit.applyAsInt(calculatedStacks.get(slot)));
+			toExtract = Math.min(toExtract, getLimit.applyAsInt(calculatedStack));
 			ItemStack result = slotDefinition.sophisticatedVhCompat$isCompressible() ? new ItemStack(slotDefinition.sophisticatedVhCompat$getItem(), toExtract) : ItemHandlerHelper.copyStackWithSize(slotStack, toExtract);
 
 			if (!simulate) {
@@ -137,7 +141,7 @@ public abstract class CompressionInventoryPartMixin implements CompressionConten
 		int currentCalculatedCount = calculatedStacks.containsKey(slot) ? calculatedStacks.get(slot).getCount() : 0;
 		int inserted = Math.min(Math.max(parent.getBaseStackLimit(stack) - parent.getSlotStack(slot).getCount(), limit - currentCalculatedCount), stack.getCount());
 
-		if (inserted == 0) {
+		if (inserted <= 0) {
 			return stack;
 		}
 

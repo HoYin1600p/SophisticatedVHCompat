@@ -72,13 +72,77 @@ class CompressiumDisplayModelTest {
 	}
 
 	@Test
-	void missingOverlayFallsBackToOriginalModel() throws Exception {
-		try (MockedStatic<ModList> mods = mockStatic(ModList.class); MockedStatic<Minecraft> client = mockStatic(Minecraft.class)) {
+	void missingOverlayFallsBackToOriginalModelWithoutCachingTransientIoErrors() throws Exception {
+		try (MockedStatic<ModList> mods = mockStatic(ModList.class); MockedStatic<Minecraft> client = mockStatic(Minecraft.class);
+				NativeImage image = new NativeImage(2, 2, true)) {
 			ResourceManager resources = setupResources(mods, client);
-			when(resources.getResource(any(ResourceLocation.class))).thenThrow(new FileNotFoundException());
+			ResourceLocation overlay = new ResourceLocation("compressium", "textures/block/layer_1.png");
+			when(resources.getResource(overlay)).thenThrow(new FileNotFoundException());
+			TextureAtlasSprite sprite = linearSprite();
 			BakedModel original = mock(BakedModel.class);
-			assertSame(original, CompressiumDisplayModel.wrap(new ItemStack(compressedStone), original));
+			when(original.getParticleIcon()).thenReturn(sprite);
+			when(original.getTransforms()).thenReturn(ItemTransforms.NO_TRANSFORMS);
+
+			ItemStack stack = new ItemStack(compressedStone);
+			assertSame(original, CompressiumDisplayModel.wrap(stack, original));
+
+			// Transient IO failure must not stick in cache once the resource is available.
+			byte[] png = image.asByteArray();
+			Resource resource = mock(Resource.class);
+			when(resource.getInputStream()).thenAnswer(i -> new ByteArrayInputStream(png));
+			doReturn(resource).when(resources).getResource(overlay);
+			assertNotSame(original, CompressiumDisplayModel.wrap(stack, original));
 		}
+	}
+
+	@Test
+	void greedyMergedQuadsPreservePerPixelUvOrientationAcrossAllFaces() throws Exception {
+		try (MockedStatic<ModList> mods = mockStatic(ModList.class); MockedStatic<Minecraft> client = mockStatic(Minecraft.class);
+				NativeImage image = new NativeImage(2, 2, true)) {
+			ResourceManager resources = setupResources(mods, client);
+			// Asymmetric 2x1 top bar (opaque) + 2x1 bottom bar (transparent) -> 2 merged rects per face.
+			image.setPixelRGBA(0, 0, 0xFF000000);
+			image.setPixelRGBA(1, 0, 0xFF000000);
+			image.setPixelRGBA(0, 1, 0x00000000);
+			image.setPixelRGBA(1, 1, 0x00000000);
+			byte[] png = image.asByteArray();
+			Resource resource = mock(Resource.class);
+			when(resource.getInputStream()).thenAnswer(i -> new ByteArrayInputStream(png));
+			when(resources.getResource(new ResourceLocation("compressium", "textures/block/layer_1.png"))).thenReturn(resource);
+
+			TextureAtlasSprite sprite = linearSprite();
+			BakedModel original = mock(BakedModel.class);
+			when(original.getParticleIcon()).thenReturn(sprite);
+			when(original.getTransforms()).thenReturn(ItemTransforms.NO_TRANSFORMS);
+			BakedModel model = CompressiumDisplayModel.wrap(new ItemStack(compressedStone), original);
+
+			for (Direction side : Direction.values()) {
+				var quads = model.getQuads(null, side, new Random());
+				assertEquals(2, quads.size(), "Expected two merged 2x1 rects on " + side);
+				for (var quad : quads) {
+					int[] vertices = quad.getVertices();
+					for (int v = 0; v < 4; v++) {
+						float vx = Float.intBitsToFloat(vertices[v * 8]);
+						float vy = Float.intBitsToFloat(vertices[v * 8 + 1]);
+						float vz = Float.intBitsToFloat(vertices[v * 8 + 2]);
+						float vu = Float.intBitsToFloat(vertices[v * 8 + 4]);
+						float vv = Float.intBitsToFloat(vertices[v * 8 + 5]);
+						float expectedU = (side == Direction.EAST || side == Direction.WEST) ? vz : vx;
+						float expectedV = (side == Direction.UP || side == Direction.DOWN) ? (1.0F - vz) : (1.0F - vy);
+						assertEquals(expectedU, vu, 2e-3F, side + " vertex " + v + " U");
+						assertEquals(expectedV, vv, 2e-3F, side + " vertex " + v + " V");
+					}
+				}
+			}
+		}
+	}
+
+	private static TextureAtlasSprite linearSprite() {
+		TextureAtlasSprite sprite = mock(TextureAtlasSprite.class);
+		when(sprite.getU(anyDouble())).thenAnswer(inv -> (float) ((double) inv.getArgument(0) / 16.0));
+		when(sprite.getV(anyDouble())).thenAnswer(inv -> (float) ((double) inv.getArgument(0) / 16.0));
+		when(sprite.uvShrinkRatio()).thenReturn(0.0F);
+		return sprite;
 	}
 
 	@Test
@@ -101,14 +165,41 @@ class CompressiumDisplayModelTest {
 			for (Direction side : Direction.values()) {
 				var baked = model.getQuads(null, side, new Random());
 				var dynamic = model.getQuads(null, side, new Random(), EmptyModelData.INSTANCE);
-				assertEquals(4, baked.size());
+				assertEquals(3, baked.size());
 				assertSame(baked, dynamic);
 				assertEquals(0xFF000000, baked.get(0).getVertices()[3]);
 				assertEquals(0xFFFFFFFF, baked.get(1).getVertices()[3]);
+				assertEquals(0xFFFFFFFF, baked.get(2).getVertices()[3]);
 			}
 			assertSame(model, CompressiumDisplayModel.wrap(stack, original));
 			CompressiumDisplayModel.clearCache();
 			assertNotSame(model, CompressiumDisplayModel.wrap(stack, original));
+		}
+	}
+
+	@Test
+	void greedyMergingCollapsesUniformBorderMasksToFewQuads() throws Exception {
+		try (MockedStatic<ModList> mods = mockStatic(ModList.class); MockedStatic<Minecraft> client = mockStatic(Minecraft.class);
+				NativeImage image = new NativeImage(16, 16, true)) {
+			ResourceManager resources = setupResources(mods, client);
+			for (int y = 0; y < 16; y++) {
+				for (int x = 0; x < 16; x++) {
+					boolean border = x == 0 || y == 0 || x == 15 || y == 15;
+					image.setPixelRGBA(x, y, border ? 0x80000000 : 0x00000000);
+				}
+			}
+			byte[] png = image.asByteArray();
+			Resource resource = mock(Resource.class);
+			when(resource.getInputStream()).thenAnswer(i -> new ByteArrayInputStream(png));
+			when(resources.getResource(new ResourceLocation("compressium", "textures/block/layer_1.png"))).thenReturn(resource);
+			BakedModel original = mock(BakedModel.class);
+			when(original.getParticleIcon()).thenReturn(mock(TextureAtlasSprite.class));
+			when(original.getTransforms()).thenReturn(ItemTransforms.NO_TRANSFORMS);
+			BakedModel model = CompressiumDisplayModel.wrap(new ItemStack(compressedStone), original);
+			for (Direction side : Direction.values()) {
+				// 16x16 border + interior merges into 5 quads instead of 256.
+				assertEquals(5, model.getQuads(null, side, new Random()).size());
+			}
 		}
 	}
 

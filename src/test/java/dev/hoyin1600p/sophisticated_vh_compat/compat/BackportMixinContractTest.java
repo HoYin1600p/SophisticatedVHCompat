@@ -23,7 +23,9 @@ class BackportMixinContractTest {
         try (var reader = java.nio.file.Files.newBufferedReader(java.nio.file.Path.of(System.getProperty("svhc.refmap")))) {
             var mappings = JsonParser.parseReader(reader).getAsJsonObject().getAsJsonObject("mappings");
             String prefix = "dev/hoyin1600p/sophisticated_vh_compat/mixin/";
-            assertTrue(mappings.getAsJsonObject(prefix + "StorageContainerMenuMixin").get("doClick").getAsString().contains("m_150430_"));
+            assertTrue(mappings.getAsJsonObject(prefix + "StorageContainerMenuHotbarSwapMixin").get("doClick").getAsString().contains("m_150430_"));
+            assertTrue(mappings.getAsJsonObject(prefix + "StorageInventorySlotLimitMixin")
+                    .get("getMaxStackSize(Lnet/minecraft/world/item/ItemStack;)I").getAsString().contains("m_5866_"));
             assertTrue(mappings.getAsJsonObject(prefix + "JeiTransferMixin")
                     .get("Lnet/minecraft/world/inventory/Slot;remove(I)Lnet/minecraft/world/item/ItemStack;").getAsString().contains("m_6201_"));
             assertNotNull(mappings.getAsJsonObject(prefix + "JeiRemainderPersistenceMixin")

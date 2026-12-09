@@ -9,6 +9,8 @@
     "CompactingUpgradeWrapperMixin",
     "CompressionSlotDefinitionAccessor",
     "CompressionInventoryPartMixin",
+    "CompressionSlotLimitMixin",
+    "StorageInventorySlotLimitMixin",
     "InventoryHandlerMixin",
     "InventoryHelperMixin",
     "InventorySlotTrackerMixin",
@@ -17,6 +19,7 @@
     "JeiTransferMixin",
     "JeiRemainderPersistenceMixin",
     "StorageContainerMenuMixin",
+    "StorageContainerMenuHotbarSwapMixin",
     "LimitedBarrelInteractionMixin",
     "StorageInteractionEventMixin"
   ],

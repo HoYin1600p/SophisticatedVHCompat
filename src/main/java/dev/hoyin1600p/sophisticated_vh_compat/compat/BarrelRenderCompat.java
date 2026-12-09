@@ -1,11 +1,13 @@
 package dev.hoyin1600p.sophisticated_vh_compat.compat;
 
-import com.google.common.cache.Cache;
-import com.google.common.cache.CacheBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import com.mojang.math.Matrix4f;
 import com.mojang.math.Vector3f;
 import com.mojang.math.Vector4f;
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
+import java.util.List;
+import javax.annotation.Nullable;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -17,133 +19,194 @@ import net.minecraft.network.chat.Style;
 import net.minecraft.network.chat.TextComponent;
 import net.minecraft.util.FormattedCharSequence;
 import net.minecraft.world.inventory.InventoryMenu;
-import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.phys.Vec3;
 import net.p3pp3rf1y.sophisticatedcore.util.CountAbbreviator;
 import net.p3pp3rf1y.sophisticatedstorage.SophisticatedStorage;
-import net.p3pp3rf1y.sophisticatedstorage.block.BarrelBlock;
-import net.p3pp3rf1y.sophisticatedstorage.block.LimitedBarrelBlock;
 import net.p3pp3rf1y.sophisticatedstorage.block.LimitedBarrelBlockEntity;
-import net.p3pp3rf1y.sophisticatedstorage.block.StorageBlockBase;
 import net.p3pp3rf1y.sophisticatedstorage.block.VerticalFacing;
-
-import java.util.List;
+import net.p3pp3rf1y.sophisticatedstorage.client.render.DisplayItemRenderer;
 
 import static net.minecraft.client.Minecraft.UNIFORM_FONT;
 
-import net.p3pp3rf1y.sophisticatedstorage.client.render.DisplayItemRenderer;
-
 public final class BarrelRenderCompat {
-	public static final Material FILL_INDICATORS_TEXTURE = new Material(InventoryMenu.BLOCK_ATLAS, SophisticatedStorage.getRL("entity/fill_indicators"));
-	private static final float MULTIPLE_ITEMS_FONT_SCALE = 1 / 96f;
-	private static final float SINGLE_ITEM_FONT_SCALE = 1 / 48f;
-	private static final Style COUNT_DISPLAY_STYLE = Style.EMPTY.withFont(UNIFORM_FONT).withBold(true);
-	private static final Cache<Long, CountLabel> COUNT_LABELS = CacheBuilder.newBuilder().maximumSize(4096).build();
-	private static Font cachedFont;
+    public static final Material FILL_INDICATORS_TEXTURE = new Material(InventoryMenu.BLOCK_ATLAS, SophisticatedStorage.getRL("entity/fill_indicators"));
+    private static final float MULTIPLE_ITEMS_FONT_SCALE = 1 / 96f;
+    private static final float SINGLE_ITEM_FONT_SCALE = 1 / 48f;
+    private static final float BAR_OFFSET = 1 / 16f / 5f;
+    private static final float BAR_WIDTH = 3 / 16f / 5f;
+    private static final Style COUNT_DISPLAY_STYLE = Style.EMPTY.withFont(UNIFORM_FONT).withBold(true);
+    private static final int MAX_LABELS = 4096;
+    private static final Long2ObjectLinkedOpenHashMap<CountLabel> COUNT_LABELS = new Long2ObjectLinkedOpenHashMap<>();
+    private static final ThreadLocal<Vector4f> SCRATCH_POSITION = ThreadLocal.withInitial(Vector4f::new);
+    private static final ThreadLocal<Vector3f> SCRATCH_NORMAL = ThreadLocal.withInitial(Vector3f::new);
+    private static Font cachedFont;
 
-private BarrelRenderCompat() {}
-public static void renderItemCounts(LimitedBarrelBlockEntity blockEntity, PoseStack poseStack, MultiBufferSource bufferSource, int packedLight, boolean flatTop, Direction horizontalFacing, VerticalFacing verticalFacing) {
-		if (!blockEntity.shouldShowCounts()) {
-			return;
-		}
+    private BarrelRenderCompat() {}
 
-		poseStack.pushPose();
+    public static void renderItemCounts(LimitedBarrelBlockEntity blockEntity, PoseStack poseStack, MultiBufferSource bufferSource,
+            int packedLight, boolean flatTop, Direction horizontalFacing, VerticalFacing verticalFacing) {
+        if (!blockEntity.shouldShowCounts()) {
+            return;
+        }
 
-		poseStack.translate(0.5, 0.5, 0.5);
-		poseStack.mulPose(DisplayItemRenderer.getNorthBasedRotation(horizontalFacing.getOpposite()));// because of the font flipping
-		if (verticalFacing != VerticalFacing.NO) {
-			poseStack.mulPose(DisplayItemRenderer.getNorthBasedRotation(verticalFacing.getDirection().getOpposite()));// because of the font flipping
-		}
-		poseStack.translate(0.5, -0.5, 0.5);
+        poseStack.pushPose();
+        poseStack.translate(0.5, 0.5, 0.5);
+        poseStack.mulPose(DisplayItemRenderer.getNorthBasedRotation(horizontalFacing.getOpposite()));
+        if (verticalFacing != VerticalFacing.NO) {
+            poseStack.mulPose(DisplayItemRenderer.getNorthBasedRotation(verticalFacing.getDirection().getOpposite()));
+        }
+        poseStack.translate(0.5, -0.5, 0.5);
 
-		List<Integer> slotCounts = blockEntity.getSlotCounts();
-		float countDisplayYOffset = -(slotCounts.size() == 1 ? 0.25f : 0.11f);
-		for (int displayItemIndex = 0; displayItemIndex < slotCounts.size(); displayItemIndex++) {
-			int count = slotCounts.get(displayItemIndex);
-			if (count <= 0) {
-				continue;
-			}
+        List<Integer> slotCounts = blockEntity.getSlotCounts();
+        int slots = slotCounts.size();
+        float countDisplayYOffset = -(slots == 1 ? 0.25f : 0.11f);
+        float scale = slots == 1 ? SINGLE_ITEM_FONT_SCALE : MULTIPLE_ITEMS_FONT_SCALE;
+        int maxCharacters = slots == 1 ? 6 : 5;
+        double zTranslation = 0.001 - (flatTop ? 0 : 0.75 / 16D);
+        Font font = Minecraft.getInstance().font;
 
-			poseStack.pushPose();
-			Vector3f frontOffset = DisplayItemRenderer.getDisplayItemIndexFrontOffset(displayItemIndex, slotCounts.size());
+        for (int displayItemIndex = 0; displayItemIndex < slots; displayItemIndex++) {
+            int count = slotCounts.get(displayItemIndex);
+            if (count <= 0) {
+                continue;
+            }
 
-			double xTranslation = -frontOffset.x();
-			float yTranslation = frontOffset.y() + countDisplayYOffset;
-			double zTranslation = 0.001 - (flatTop ? 0 : 0.75 / 16D);
-			poseStack.translate(xTranslation, yTranslation, zTranslation);
+            CountLabel label = getCountLabel(font, count, maxCharacters);
+            Vector3f frontOffset = DisplayItemRenderer.getDisplayItemIndexFrontOffset(displayItemIndex, slots);
+            poseStack.pushPose();
+            poseStack.translate(-frontOffset.x(), frontOffset.y() + countDisplayYOffset, zTranslation);
+            poseStack.scale(scale, -scale, scale);
+            poseStack.translate(-label.width() / 2f, 0, 0);
+            int color = blockEntity.getSlotColor(displayItemIndex);
+            Matrix4f pose = poseStack.last().pose();
+            if (label.mesh() != null) {
+                label.mesh().render(pose, bufferSource, color, packedLight);
+            } else {
+                font.drawInBatch(label.text(), 0, 0, color, false, pose, bufferSource, false, 0, packedLight);
+            }
+            poseStack.popPose();
+        }
+        poseStack.popPose();
+    }
 
-			float scale = slotCounts.size() == 1 ? SINGLE_ITEM_FONT_SCALE : MULTIPLE_ITEMS_FONT_SCALE;
-			poseStack.scale(scale, -scale, scale);
-			Font font = Minecraft.getInstance().font;
-			CountLabel label = getCountLabel(font, count, slotCounts.size() == 1 ? 6 : 5);
-			poseStack.translate(-label.width() / 2f, 0, 0);
-			font.drawInBatch(label.text(), 0, 0, blockEntity.getSlotColor(displayItemIndex), false, poseStack.last().pose(), bufferSource, false, 0, packedLight);
+    public static void clearCountCache() {
+        COUNT_LABELS.clear();
+        cachedFont = null;
+    }
 
-			poseStack.popPose();
-		}
-		poseStack.popPose();
-	}
+    static CountLabel getCountLabel(Font font, int count, int maxCharacters) {
+        if (cachedFont != font) {
+            clearCountCache();
+            cachedFont = font;
+        }
+        long key = ((long) maxCharacters << 32) | (count & 0xFFFFFFFFL);
+        CountLabel label = COUNT_LABELS.getAndMoveToFirst(key);
+        if (label != null) {
+            return label;
+        }
+        FormattedCharSequence text = new TextComponent(CountAbbreviator.abbreviate(count, maxCharacters))
+                .withStyle(COUNT_DISPLAY_STYLE).getVisualOrderText();
+        CountGlyphMesh mesh = bakeGlyphMesh(font, text);
+        label = new CountLabel(text, font.getSplitter().stringWidth(text), mesh);
+        if (COUNT_LABELS.size() >= MAX_LABELS) {
+            COUNT_LABELS.removeLast();
+        }
+        COUNT_LABELS.putAndMoveToFirst(key, label);
+        return label;
+    }
 
-public static void clearCountCache() {
-		COUNT_LABELS.invalidateAll();
-		cachedFont = null;
-	}
+    @Nullable
+    private static CountGlyphMesh bakeGlyphMesh(Font font, FormattedCharSequence text) {
+        CountGlyphMesh mesh = new CountGlyphMesh();
+        try {
+            Matrix4f identity = new Matrix4f();
+            identity.setIdentity();
+            font.drawInBatch(text, 0.0F, 0.0F, 0xFFFFFFFF, false, identity, mesh, false, 0, 0);
+            mesh.freeze();
+            return mesh.isEmpty() ? null : mesh;
+        } catch (UnsupportedOperationException e) {
+            return null;
+        }
+    }
 
-static CountLabel getCountLabel(Font font, int count, int maxCharacters) {
-		if (cachedFont != font) {
-			clearCountCache();
-			cachedFont = font;
-		}
-		long key = ((long) maxCharacters << 32) | (count & 0xFFFFFFFFL);
-		CountLabel label = COUNT_LABELS.getIfPresent(key);
-		if (label == null) {
-			FormattedCharSequence text = new TextComponent(CountAbbreviator.abbreviate(count, maxCharacters)).withStyle(COUNT_DISPLAY_STYLE).getVisualOrderText();
-			label = new CountLabel(text, font.getSplitter().stringWidth(text));
-			COUNT_LABELS.put(key, label);
-		}
-		return label;
-	}
+    public static void renderFillLevels(LimitedBarrelBlockEntity blockEntity, PoseStack poseStack, MultiBufferSource bufferSource,
+            int packedLight, int packedOverlay, boolean holdsToggleTool) {
+        List<Float> slotFillLevels = blockEntity.getSlotFillLevels();
+        int slots = slotFillLevels.size();
+        if (slots < 1 || slots > 4) {
+            return;
+        }
 
-public static void renderFillLevel(PoseStack poseStack, MultiBufferSource bufferSource, int packedLight, int packedOverlay, float fillLevel, float x, float y, boolean large, boolean translucentRender) {
-		poseStack.pushPose();
-		poseStack.translate(x + 1/16F/5F, y + 1/16F/5F, 0);
-		int barHeight = large ? 14 : 6;
-		poseStack.scale(1 / 16F / 5F * 3, fillLevel * 1 / 16F / 5F * (barHeight * 5 - 2), 1);
-		VertexConsumer vertexConsumer;
-		if (translucentRender) {
-			//noinspection resource
-			TextureAtlasSprite sprite = FILL_INDICATORS_TEXTURE.sprite();
-			vertexConsumer = sprite.wrap(bufferSource.getBuffer(RenderType.entityTranslucent(sprite.atlas().location())));
-		} else {
-			vertexConsumer = FILL_INDICATORS_TEXTURE.buffer(bufferSource, RenderType::entityCutoutNoCull);
-		}
-		PoseStack.Pose pose = poseStack.last();
-		Vector4f position = new Vector4f();
-		Vector3f normal = new Vector3f(0, 1, 0);
-		normal.transform(pose.normal());
-		float minU = large ? 0 : 3 / 128F;
-		float maxV = large ? 68 / 128F : 28 / 128F;
-		float maxU = minU + 3 / 128F;
-		float minV = (1 - fillLevel) * maxV;
-		float alpha = translucentRender ? 0.5F : 1;
-		renderFillVertex(vertexConsumer, pose, position, normal, 0, 1, maxU, minV, alpha, packedOverlay, packedLight);
-		renderFillVertex(vertexConsumer, pose, position, normal, 0, 0, maxU, maxV, alpha, packedOverlay, packedLight);
-		renderFillVertex(vertexConsumer, pose, position, normal, 1, 0, minU, maxV, alpha, packedOverlay, packedLight);
-		renderFillVertex(vertexConsumer, pose, position, normal, 1, 1, minU, minV, alpha, packedOverlay, packedLight);
+        boolean translucent = !blockEntity.shouldShowFillLevels() && holdsToggleTool;
+        VertexConsumer consumer;
+        if (translucent) {
+            //noinspection resource
+            TextureAtlasSprite sprite = FILL_INDICATORS_TEXTURE.sprite();
+            consumer = sprite.wrap(bufferSource.getBuffer(RenderType.entityTranslucent(sprite.atlas().location())));
+        } else {
+            consumer = FILL_INDICATORS_TEXTURE.buffer(bufferSource, RenderType::entityCutoutNoCull);
+        }
 
-		poseStack.popPose();
-	}
+        Vector4f position = SCRATCH_POSITION.get();
+        Vector3f normal = SCRATCH_NORMAL.get();
 
-static void renderFillVertex(VertexConsumer consumer, PoseStack.Pose pose, Vector4f position, Vector3f normal, float x, float y, float u, float v, float alpha, int packedOverlay, int packedLight) {
-		position.set(x, y, 0, 1);
-		position.transform(pose.pose());
-		consumer.vertex(position.x(), position.y(), position.z());
-		consumer.color(1, 1, 1, alpha);
-		consumer.uv(u, v);
-		consumer.overlayCoords(packedOverlay);
-		consumer.uv2(packedLight);
-		consumer.normal(normal.x(), normal.y(), normal.z());
-		consumer.endVertex();
-	}
-record CountLabel(FormattedCharSequence text, float width) {}
+        poseStack.pushPose();
+        poseStack.translate(0.0, 0.0, -0.001);
+        switch (slots) {
+            case 1 -> renderFillBar(poseStack, consumer, position, normal, packedLight, packedOverlay, slotFillLevels.get(0), 0.0625F, 0.0625F, true, translucent);
+            case 2 -> {
+                renderFillBar(poseStack, consumer, position, normal, packedLight, packedOverlay, slotFillLevels.get(0), 0.0625F, 0.5625F, false, translucent);
+                renderFillBar(poseStack, consumer, position, normal, packedLight, packedOverlay, slotFillLevels.get(1), 0.0625F, 0.0625F, false, translucent);
+            }
+            case 3 -> {
+                renderFillBar(poseStack, consumer, position, normal, packedLight, packedOverlay, slotFillLevels.get(0), 0.0625F, 0.5625F, false, translucent);
+                renderFillBar(poseStack, consumer, position, normal, packedLight, packedOverlay, slotFillLevels.get(1), 0.875F, 0.0625F, false, translucent);
+                renderFillBar(poseStack, consumer, position, normal, packedLight, packedOverlay, slotFillLevels.get(2), 0.0625F, 0.0625F, false, translucent);
+            }
+            case 4 -> {
+                renderFillBar(poseStack, consumer, position, normal, packedLight, packedOverlay, slotFillLevels.get(0), 0.875F, 0.5625F, false, translucent);
+                renderFillBar(poseStack, consumer, position, normal, packedLight, packedOverlay, slotFillLevels.get(1), 0.0625F, 0.5625F, false, translucent);
+                renderFillBar(poseStack, consumer, position, normal, packedLight, packedOverlay, slotFillLevels.get(2), 0.875F, 0.0625F, false, translucent);
+                renderFillBar(poseStack, consumer, position, normal, packedLight, packedOverlay, slotFillLevels.get(3), 0.0625F, 0.0625F, false, translucent);
+            }
+        }
+        poseStack.popPose();
+    }
+
+    static void renderFillBar(PoseStack poseStack, VertexConsumer consumer, Vector4f position, Vector3f normal,
+            int packedLight, int packedOverlay, float fillLevel, float x, float y, boolean large, boolean translucent) {
+        float clampedFill = Math.max(0.0F, Math.min(1.0F, fillLevel));
+        int barHeight = large ? 14 : 6;
+        float height = clampedFill * BAR_OFFSET * (barHeight * 5 - 2);
+        float minU = large ? 0.0F : 3.0F / 128.0F;
+        float maxU = minU + 3.0F / 128.0F;
+        float maxV = large ? 68.0F / 128.0F : 28.0F / 128.0F;
+        float minV = (1.0F - clampedFill) * maxV;
+        float alpha = translucent ? 0.5F : 1.0F;
+
+        poseStack.pushPose();
+        poseStack.translate(x + BAR_OFFSET, y + BAR_OFFSET, 0.0);
+        PoseStack.Pose pose = poseStack.last();
+        normal.set(0.0F, 1.0F, 0.0F);
+        normal.transform(pose.normal());
+        renderFillVertex(consumer, pose, position, normal, 0.0F, height, maxU, minV, alpha, packedOverlay, packedLight);
+        renderFillVertex(consumer, pose, position, normal, 0.0F, 0.0F, maxU, maxV, alpha, packedOverlay, packedLight);
+        renderFillVertex(consumer, pose, position, normal, BAR_WIDTH, 0.0F, minU, maxV, alpha, packedOverlay, packedLight);
+        renderFillVertex(consumer, pose, position, normal, BAR_WIDTH, height, minU, minV, alpha, packedOverlay, packedLight);
+        poseStack.popPose();
+    }
+
+    static void renderFillVertex(VertexConsumer consumer, PoseStack.Pose pose, Vector4f position, Vector3f normal,
+            float x, float y, float u, float v, float alpha, int packedOverlay, int packedLight) {
+        position.set(x, y, 0, 1);
+        position.transform(pose.pose());
+        consumer.vertex(position.x(), position.y(), position.z());
+        consumer.color(1, 1, 1, alpha);
+        consumer.uv(u, v);
+        consumer.overlayCoords(packedOverlay);
+        consumer.uv2(packedLight);
+        consumer.normal(normal.x(), normal.y(), normal.z());
+        consumer.endVertex();
+    }
+
+    record CountLabel(FormattedCharSequence text, float width, @Nullable CountGlyphMesh mesh) {}
 }

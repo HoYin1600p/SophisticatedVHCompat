@@ -14,7 +14,7 @@ class SophisticatedVHCompatTest {
         assertEquals(NetworkConstants.IGNORESERVERONLY, displayTest.suppliedVersion().get());
         assertTrue(displayTest.remoteVersionTest().test(null, true));
         assertTrue(displayTest.remoteVersionTest().test(null, false));
-        assertTrue(displayTest.remoteVersionTest().test("0.0.2", true));
+        assertTrue(displayTest.remoteVersionTest().test("0.0.3", true));
         assertTrue(displayTest.remoteVersionTest().test("different-version", true));
     }
 }

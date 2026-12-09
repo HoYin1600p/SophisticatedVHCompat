@@ -8,10 +8,13 @@ import net.minecraft.core.Direction;
 import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.p3pp3rf1y.sophisticatedstorage.block.LimitedBarrelBlock;
+import net.p3pp3rf1y.sophisticatedstorage.block.LimitedBarrelBlockEntity;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -21,6 +24,9 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(MultiPlayerGameMode.class)
 public abstract class SophisticatedStorageLimitedBarrelClientInteractionMixin {
+    @Shadow
+    private GameType localPlayerMode;
+
     @Unique
     private boolean svhc$spoofedLimitedBarrelSneakRelease = false;
 
@@ -52,7 +58,7 @@ public abstract class SophisticatedStorageLimitedBarrelClientInteractionMixin {
             index = 1
     )
     private BlockHitResult svhc$sneakOpenLimitedBarrelFrontFacePacket(BlockHitResult hitResult) {
-        if (this.svhc$limitedBarrelInteractionHand != InteractionHand.MAIN_HAND) {
+        if (this.svhc$limitedBarrelInteractionHand != InteractionHand.MAIN_HAND || this.localPlayerMode == GameType.SPECTATOR) {
             return hitResult;
         }
 
@@ -116,6 +122,10 @@ public abstract class SophisticatedStorageLimitedBarrelClientInteractionMixin {
 
         Direction facing = limitedBarrelBlock.getFacing(state);
         if (!player.isSecondaryUseActive() || hitResult.getDirection() != facing || !player.getMainHandItem().isEmpty()) {
+            return hitResult;
+        }
+
+        if (!(level.getBlockEntity(hitResult.getBlockPos()) instanceof LimitedBarrelBlockEntity barrel) || barrel.isPacked()) {
             return hitResult;
         }
 

@@ -13,7 +13,7 @@ import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 @Pseudo
 @Mixin(targets = "net.p3pp3rf1y.sophisticatedcore.inventory.InventoryHandler", remap = false)
 public abstract class InventoryHandlerMixin {
-    @Shadow private InventoryPartitioner inventoryPartitioner;
+    @Shadow @Final private InventoryPartitioner inventoryPartitioner;
     @Unique private int svhc$slotWriteDepth;
 
     @WrapMethod(method = "setSlotStack")
